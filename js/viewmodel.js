@@ -158,5 +158,33 @@
     return CN_NUM[index] || String(index + 1)
   }
 
-  window.NYView = { buildGroups, buildMine, buildFinal, cnNumber, indexBy }
+  /** 把 recipes 与 ingredients 索引起来，方便按菜查询。
+   *  返回 { recipeByDish, ingByRecipe } */
+  function indexRecipes(snapshot) {
+    const recipeByDish = {}
+    const ingByRecipe = {}
+    for (let i = 0; i < snapshot.recipes.length; i++) {
+      const r = snapshot.recipes[i]
+      recipeByDish[r.dish_id] = r
+      ingByRecipe[r.id] = []
+    }
+    for (let j = 0; j < snapshot.ingredients.length; j++) {
+      const it = snapshot.ingredients[j]
+      if (ingByRecipe[it.recipe_id]) ingByRecipe[it.recipe_id].push(it)
+    }
+    return { recipeByDish: recipeByDish, ingByRecipe: ingByRecipe }
+  }
+
+  /** 把采购项按 list_id 分组，返回 { [listId]: [items] } */
+  function groupShoppingItems(snapshot) {
+    const byList = {}
+    for (let i = 0; i < snapshot.shoppingItems.length; i++) {
+      const it = snapshot.shoppingItems[i]
+      if (!byList[it.list_id]) byList[it.list_id] = []
+      byList[it.list_id].push(it)
+    }
+    return byList
+  }
+
+  window.NYView = { buildGroups, buildMine, buildFinal, cnNumber, indexBy, indexRecipes, groupShoppingItems }
 })()

@@ -55,6 +55,9 @@
   }
 
   function showModal(html) {
+    // 每次打开弹窗先复位做法弹窗的特殊布局，避免影响其他弹窗
+    const card = document.querySelector('#modal-mask .modal-card')
+    if (card) card.classList.remove('modal-card--recipe')
     document.getElementById('modal-body').innerHTML = html
     document.getElementById('modal-mask').classList.remove('hidden')
   }
@@ -70,7 +73,9 @@
     chef: renderChef,
     'chef-dishes': renderChefDishes,
     'chef-dish-edit': renderDishEdit,
+    'chef-recipe': renderRecipeEdit,
     'chef-config': renderChefConfig,
+    shopping: renderShopping,
     final: renderFinal,
     poster: renderPoster,
   }
@@ -367,6 +372,48 @@
   }
 
   /* ================= 视图：菜单 ================= */
+  /**
+   * 点菜后就地增删快照里的 order 记录。
+   * 目的：不整体重渲染，页面滚动位置就不会被顶回顶部。
+   */
+  function applyOrderLocally(dishId, wasOrdered, rows) {
+    if (!state.snapshot || !state.snapshot.orders) return
+    const arr = state.snapshot.orders
+    if (wasOrdered) {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (arr[i].dish_id === dishId && arr[i].owner_id === state.uid) arr.splice(i, 1)
+      }
+      return
+    }
+    const exists = arr.some((o) => o.dish_id === dishId && o.owner_id === state.uid)
+    if (exists) return
+    // 幂等插入（23505）时服务端可能不回行，用最小字段兜底
+    arr.push((rows && rows[0]) || { dish_id: dishId, owner_id: state.uid })
+  }
+
+  /** 只刷新被点那一张卡片的人数、点菜人、按钮态；其余 DOM 一律不动 */
+  function refreshDishCard(btn, dishId) {
+    const groups = vm.buildGroups(state.snapshot, state.urlMap, state.uid, true)
+    let item = null
+    for (let gi = 0; gi < groups.length && !item; gi++) {
+      const list = groups[gi].dishes
+      for (let di = 0; di < list.length; di++) {
+        if (list[di].id === dishId) { item = list[di]; break }
+      }
+    }
+    if (!item) return
+    const card = btn.closest('.dish-card')
+    if (!card) return
+    const orderers = card.querySelector('.dish-orderers')
+    if (orderers) {
+      orderers.textContent = item.orderCount > 0
+        ? item.orderCount + ' 人点' + (item.orderersText ? ' · ' + item.orderersText : '')
+        : ''
+    }
+    btn.classList.toggle('ordered', item.orderedByMe)
+    btn.textContent = item.orderedByMe ? '已点 ✓' : '我想吃这道'
+  }
+
   async function renderMenu() {
     showLoadingIfCold('menu')
     updateTabBadge()
@@ -405,7 +452,7 @@
             ? '<img class="dish-img" src="' + esc(d.imgUrl) + '" data-path="' + esc(d.imagePath) + '" alt="">'
             : '<div class="dish-img-placeholder">' + esc(d.initial) + '</div>'
           const orderers = d.orderCount > 0
-            ? '<span class="dish-orderers">' + d.orderCount + ' 人点 · ' + esc(d.orderersText) + '</span>'
+            ? '<span class="dish-orderers">' + d.orderCount + ' 人点' + (d.orderersText ? ' · ' + esc(d.orderersText) : '') + '</span>'
             : '<span class="dish-orderers"></span>'
           const btn = finalized
             ? ''
@@ -470,20 +517,26 @@
     if (!finalized) {
       document.querySelectorAll('.dish-toggle').forEach((btn) => {
         btn.addEventListener('click', async () => {
+          if (btn._busy) return
           const dishId = parseInt(btn.getAttribute('data-dish'), 10)
           const wasOrdered = btn.classList.contains('ordered')
+          btn._busy = true
           btn.disabled = true
           const res = wasOrdered
             ? await data.removeOrder(dishId, state.uid)
             : await data.addOrder(dishId)
+          btn._busy = false
           btn.disabled = false
           if (res.error) {
             toast(res.error.message || '操作失败，请重试')
             return
           }
+          // 关键：只就地刷新这一张卡片，不调 renderMenu()，
+          // 否则 #app 整段重建会让滚动位置跳回顶部。
+          applyOrderLocally(dishId, wasOrdered, res.data)
           markDirty()
+          refreshDishCard(btn, dishId)
           toast(wasOrdered ? '已取消' : '已点上，主厨会看到')
-          renderMenu()
         })
       })
     }
@@ -628,6 +681,7 @@
           '<div class="pick-row' + (checked ? ' checked' : '') + '" data-dish="' + d.id + '">' +
           '<span class="pick-checkbox">✓</span>' +
           '<div class="pick-info"><div class="pick-name">' + esc(d.name) + '</div>' + orderers + '</div>' +
+          '<button class="btn-text pick-recipe" data-recipe="' + d.id + '">查看做法</button>' +
           '</div>'
       }
     }
@@ -652,11 +706,19 @@
         '<button class="btn-primary" id="btn-finalize"' + (checkedCount === 0 ? ' disabled' : '') + '>确认定稿</button>' +
         '</div>'
 
+    // 采购清单入口（仅定稿后显示）
+    const shoppingEntry = finalized
+      ? '<div class="chef-bar" style="margin-top:12px;">' +
+        '<div class="chef-bar-info">菜单已定稿，可生成采购清单去采购</div>' +
+        '<button class="btn-primary" id="btn-go-shopping">🧺 采购清单</button>' +
+        '</div>'
+      : ''
+
     setHTML(
       '<div class="page">' +
       '<div class="page-title">点单汇总</div>' +
       '<div class="page-sub">勾选要做的菜，由你决定，系统不推荐</div>' +
-      body + bar +
+      body + bar + shoppingEntry +
       '</div>' +
       tabbarHTML('chef')
     )
@@ -668,6 +730,14 @@
         state.chefChecked[id] = !state.chefChecked[id]
         row.classList.toggle('checked')
         renderChefBar()
+      })
+    })
+
+    // 查看做法（阻止冒泡，避免触发勾选）
+    document.querySelectorAll('.pick-recipe').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        showRecipeModal(parseInt(btn.getAttribute('data-recipe'), 10))
       })
     })
 
@@ -697,6 +767,9 @@
       })
     }
 
+    const goShoppingBtn = document.getElementById('btn-go-shopping')
+    if (goShoppingBtn) goShoppingBtn.addEventListener('click', () => navigate('shopping'))
+
     // 静默轮询重渲染后恢复勾选视觉
     if (silent) {
       for (const id in state.chefChecked) {
@@ -719,6 +792,31 @@
     }
     const btn = document.getElementById('btn-finalize')
     if (btn) btn.disabled = count === 0
+  }
+
+  /** 弹窗展示某道菜的做法：只显示步骤文本，内容区固定高度、内部滚动，关闭按钮固定在底部 */
+  function showRecipeModal(dishId) {
+    const { recipeByDish } = vm.indexRecipes(state.snapshot)
+    const r = recipeByDish[dishId]
+    const dish = state.snapshot.dishes.find((d) => d.id === dishId)
+    const name = dish ? dish.name : '这道菜'
+    if (!r) {
+      showModal(
+        '<div class="modal-title">' + esc(name) + '的做法</div>' +
+        '<div style="font-size:13px;color:#8A7A6E;padding:12px 0;">还没填写做法，去「菜品管理」里点这道菜的「做法」按钮补上吧。</div>' +
+        '<div class="modal-actions"><button class="btn-primary" id="modal-recipe-close">知道了</button></div>'
+      )
+      document.getElementById('modal-recipe-close').addEventListener('click', closeModal)
+      return
+    }
+    showModal(
+      '<div class="modal-title">' + esc(name) + ' · 做法</div>' +
+      '<div class="recipe-scroll">' + esc(r.steps || '（还没填写做法步骤）') + '</div>' +
+      '<div class="modal-actions"><button class="btn-primary" id="modal-recipe-close">关闭</button></div>'
+    )
+    const card = document.querySelector('#modal-mask .modal-card')
+    if (card) card.classList.add('modal-card--recipe')
+    document.getElementById('modal-recipe-close').addEventListener('click', closeModal)
   }
 
   /** 收集勾选 id 并定稿。ids 顺序：按分类 sort_order + 菜品 sort_order 固定遍历顺序。 */
@@ -766,6 +864,7 @@
           '<div class="dishmgr-meta">' + (d.isAvailable ? '' : '已下架 · ') + (d.description || '无简介') + '</div>' +
           '</div>' +
           '<div class="dishmgr-actions">' +
+          '<button class="btn-text" data-recipe="' + d.id + '">做法</button>' +
           '<button class="btn-text" data-edit="' + d.id + '">编辑</button>' +
           '<button class="btn-danger" data-del="' + d.id + '" data-name="' + esc(d.name) + '">删除</button>' +
           '</div></div>'
@@ -789,6 +888,9 @@
     document.getElementById('btn-back-mine').addEventListener('click', () => navigate('mine'))
     document.querySelectorAll('[data-edit]').forEach((btn) => {
       btn.addEventListener('click', () => navigate('chef-dish-edit?id=' + btn.getAttribute('data-edit')))
+    })
+    document.querySelectorAll('[data-recipe]').forEach((btn) => {
+      btn.addEventListener('click', () => navigate('chef-recipe?id=' + btn.getAttribute('data-recipe')))
     })
     document.querySelectorAll('[data-del]').forEach((btn) => {
       btn.addEventListener('click', () => confirmDeleteDish(parseInt(btn.getAttribute('data-del'), 10), btn.getAttribute('data-name')))
@@ -856,6 +958,9 @@
       '<select id="dish-cat" class="form-select">' + catOptions + '</select>' +
       '<label class="form-label">简介（可选）</label>' +
       '<textarea id="dish-desc" class="form-textarea" maxlength="60" placeholder="一句话介绍这道菜">' + (dish ? esc(dish.description) : '') + '</textarea>' +
+      (dish
+        ? '<div class="recipe-hint">🍳 做法与食材请到菜品管理页，点这道菜的「做法」单独编辑 →</div>'
+        : '') +
       '<label class="form-label">图片</label>' +
       '<div class="upload-box" id="upload-box">' +
       (currentImgUrl ? '<img src="' + esc(currentImgUrl) + '" alt="">' : '') +
@@ -986,6 +1091,174 @@
     })
   }
 
+  /* ================= 视图：做法编辑（独立页，从菜品管理进入） ================= */
+  async function renderRecipeEdit(params) {
+    await loadSnapshot()
+    const dishId = params && params.id ? parseInt(params.id, 10) : null
+    const dish = dishId ? state.snapshot.dishes.find((d) => d.id === dishId) : null
+    if (!dish) {
+      toast('菜品不存在')
+      navigate('chef-dishes')
+      return
+    }
+
+    const { recipeByDish, ingByRecipe } = vm.indexRecipes(state.snapshot)
+    const existingRecipe = recipeByDish[dish.id] || null
+    const existingIngs = existingRecipe ? (ingByRecipe[existingRecipe.id] || []) : []
+
+    setHTML(
+      '<div class="page">' +
+      '<div class="page-title">' + esc(dish.name) + ' · 做法</div>' +
+      '<div class="page-sub">做法和食材用于自动生成采购清单</div>' +
+
+      '<label class="form-label">做法步骤</label>' +
+      '<textarea id="recipe-steps" class="form-textarea" maxlength="800" placeholder="例如：1. 五花肉500克切块焯水；2. 生抽2勺、老抽1勺、冰糖20克炒糖色；3. 下肉翻炒后加水没过，炖40分钟">' + (existingRecipe ? esc(existingRecipe.steps) : '') + '</textarea>' +
+      '<div class="recipe-extract-bar">' +
+      '<button class="btn-ghost" id="btn-extract-ing">✨ 从步骤自动提取食材</button>' +
+      '<span class="recipe-extract-tip">把你标了克数的食材写进步骤，点这里自动汇总</span>' +
+      '</div>' +
+
+      '<label class="form-label">基准份量</label>' +
+      '<div class="form-row form-inline">' +
+      '<input id="recipe-servings" class="form-input" type="number" min="1" max="20" value="' + (existingRecipe && existingRecipe.servings ? existingRecipe.servings : 3) + '">' +
+      '<span class="form-inline-label">人份（下面的克重按此份量填写）</span>' +
+      '</div>' +
+
+      '<label class="form-label">食材明细 <span class="recipe-ing-count" id="ing-count"></span></label>' +
+      '<div id="recipe-ing-list" class="recipe-ing-list"></div>' +
+      '<button class="btn-text" id="btn-add-ing">+ 手动添加食材</button>' +
+
+      '<div class="form-actions">' +
+      '<button class="btn-primary" id="btn-save-recipe">保存做法</button>' +
+      '</div>' +
+      '<div class="mine-actions"><button class="btn-text" id="btn-back-dishes2">返回菜品管理</button></div>' +
+      '</div>' +
+      tabbarHTML('mine')
+    )
+
+    const ING_CATS = ['肉', '菜', '辛香料', '调料', '主食', '其他']
+    const ingState = existingIngs.map((it) => ({
+      category: it.category || '其他',
+      name: it.name || '',
+      amount: it.amount != null ? String(it.amount) : '',
+      unit: it.unit || '克',
+    }))
+
+    function ingRowHTML(it, idx) {
+      const catOpts = ING_CATS.map((c) =>
+        '<option value="' + c + '"' + (it.category === c ? ' selected' : '') + '>' + c + '</option>'
+      ).join('')
+      return (
+        '<div class="ing-row" data-idx="' + idx + '">' +
+        '<select class="ing-cat">' + catOpts + '</select>' +
+        '<input class="ing-name" maxlength="12" placeholder="食材名" value="' + esc(it.name) + '">' +
+        '<input class="ing-amount" type="number" min="0" step="0.5" placeholder="数量" value="' + esc(it.amount) + '">' +
+        '<input class="ing-unit" maxlength="4" placeholder="单位" value="' + esc(it.unit) + '">' +
+        '<button class="btn-danger ing-del" type="button">删</button>' +
+        '</div>'
+      )
+    }
+
+    function renderIngList() {
+      const wrap = document.getElementById('recipe-ing-list')
+      if (!wrap) return
+      wrap.innerHTML = ingState.length ? ingState.map(ingRowHTML).join('')
+        : '<div class="ing-empty">还没有食材，写好做法步骤后点「自动提取」，或手动添加</div>'
+      document.getElementById('ing-count').textContent = ingState.length ? '（' + ingState.length + ' 项）' : ''
+      wrap.querySelectorAll('.ing-row').forEach((row) => {
+        const idx = parseInt(row.getAttribute('data-idx'), 10)
+        row.querySelector('.ing-cat').addEventListener('change', (e) => { ingState[idx].category = e.target.value })
+        row.querySelector('.ing-name').addEventListener('input', (e) => { ingState[idx].name = e.target.value })
+        row.querySelector('.ing-amount').addEventListener('input', (e) => { ingState[idx].amount = e.target.value })
+        row.querySelector('.ing-unit').addEventListener('input', (e) => { ingState[idx].unit = e.target.value })
+        row.querySelector('.ing-del').addEventListener('click', () => {
+          ingState.splice(idx, 1)
+          renderIngList()
+        })
+      })
+    }
+    renderIngList()
+
+    document.getElementById('btn-add-ing').addEventListener('click', () => {
+      ingState.push({ category: '肉', name: '', amount: '', unit: '克' })
+      renderIngList()
+      const rows = document.querySelectorAll('#recipe-ing-list .ing-row')
+      if (rows.length) rows[rows.length - 1].querySelector('.ing-name').focus()
+    })
+
+    // AI 从做法步骤抽取食材
+    const extractBtn = document.getElementById('btn-extract-ing')
+    extractBtn.addEventListener('click', async () => {
+      const steps = document.getElementById('recipe-steps').value.trim()
+      if (!steps) {
+        toast('请先写做法步骤，并把食材克数标进去')
+        return
+      }
+      const oldText = extractBtn.textContent
+      extractBtn.disabled = true
+      extractBtn.textContent = '正在识别食材…'
+      const res = await data.extractIngredientsFromSteps(steps)
+      extractBtn.disabled = false
+      extractBtn.textContent = oldText
+      if (res.error) {
+        toast(res.error.message || '识别失败，请手动添加')
+        return
+      }
+      const items = res.data || []
+      if (!items.length) {
+        toast('没从步骤里找到带用量的食材，请检查写法或手动添加')
+        return
+      }
+      ingState.splice(0, ingState.length, ...items.map((it) => ({
+        category: it.category || '其他',
+        name: it.name || '',
+        amount: it.amount != null ? String(it.amount) : '',
+        unit: it.unit || '克',
+      })))
+      renderIngList()
+      toast('已提取 ' + items.length + ' 项食材，可再微调')
+    })
+
+    document.getElementById('btn-back-dishes2').addEventListener('click', () => navigate('chef-dishes'))
+    document.getElementById('btn-save-recipe').addEventListener('click', async () => {
+      const steps = document.getElementById('recipe-steps').value.trim()
+      const servings = parseInt(document.getElementById('recipe-servings').value, 10) || 3
+      const ings = ingState
+        .map((it) => ({
+          category: it.category || '其他',
+          name: (it.name || '').trim(),
+          amount: it.amount === '' ? 0 : (parseFloat(it.amount) || 0),
+          unit: (it.unit || '').trim() || '克',
+          note: '',
+        }))
+        .filter((it) => it.name)
+
+      const btn = document.getElementById('btn-save-recipe')
+      btn.disabled = true
+      btn.textContent = '保存中…'
+      const rRes = await data.saveRecipe(dish.id, { steps: steps, servings: servings })
+      if (rRes.error) {
+        btn.disabled = false
+        btn.textContent = '保存做法'
+        toast(rRes.error.message || '保存失败')
+        return
+      }
+      if (rRes.data && rRes.data.id) {
+        const iRes = await data.replaceIngredients(rRes.data.id, ings)
+        if (iRes.error) {
+          btn.disabled = false
+          btn.textContent = '保存做法'
+          toast(iRes.error.message || '食材保存失败')
+          return
+        }
+      }
+      markDirty()
+      toast('做法已保存')
+      navigate('chef-dishes')
+      route()
+    })
+  }
+
   /* ================= 视图：菜单信息设置 ================= */
   async function renderChefConfig() {
     await loadSnapshot()
@@ -1039,6 +1312,231 @@
       markDirty()
       toast('已保存')
     })
+  }
+
+  /* ================= 视图：采购清单 ================= */
+  async function renderShopping(params) {
+    showLoadingIfCold('shopping')
+    const ok = await loadSnapshot()
+    if (!ok) return
+
+    const lists = state.snapshot.shoppingLists || []
+    const itemsByList = vm.groupShoppingItems(state.snapshot)
+    // 找当前"进行中"的清单：优先 active，其次 draft，其次最近一条
+    let cur = lists.find((l) => l.status === 'active') ||
+      lists.find((l) => l.status === 'draft') ||
+      (lists.length ? lists[0] : null)
+
+    // 若指定了 id（生成后跳转），则定位到该清单
+    if (params && params.id) {
+      const target = lists.find((l) => String(l.id) === String(params.id))
+      if (target) cur = target
+    }
+
+    const finalized = !!(state.snapshot.config && state.snapshot.config.finalized_at)
+
+    // 无进行中清单 → 显示生成入口
+    if (!cur || (cur.status === 'done')) {
+      const canGen = finalized
+      setHTML(
+        '<div class="page">' +
+        '<div class="page-title">采购清单</div>' +
+        '<div class="page-sub">按定稿菜单自动汇总食材，同类累加</div>' +
+        (canGen
+          ? '<div class="state">' +
+            '<span class="state-title">还没有采购清单</span>' +
+            '定稿菜单里每道菜都要先填好「做法」和「食材克重」，才能自动生成。' +
+            '<div class="form-actions"><button class="btn-primary" id="btn-gen-list">一键生成采购清单</button></div>' +
+            '</div>'
+          : '<div class="state"><span class="state-title">菜单还没定稿</span>先回「后台」定稿菜单，再回来生成采购清单。</div>') +
+        (lists.some((l) => l.status === 'done')
+          ? '<div class="mine-actions"><button class="btn-text" id="btn-history">查看历史清单</button></div>'
+          : '') +
+        '</div>' +
+        tabbarHTML('chef')
+      )
+      const genBtn = document.getElementById('btn-gen-list')
+      if (genBtn) genBtn.addEventListener('click', () => askServings())
+      const hisBtn = document.getElementById('btn-history')
+      if (hisBtn) hisBtn.addEventListener('click', () => showHistory())
+      return
+    }
+
+    const items = itemsByList[cur.id] || []
+    const isDraft = cur.status === 'draft'
+    const isActive = cur.status === 'active'
+    let checkedCount = items.filter((it) => it.checked).length
+
+    // 按分类分组
+    const catOrder = ['肉', '菜', '辛香料', '调料', '主食', '其他']
+    const grouped = {}
+    for (const it of items) {
+      const c = it.category || '其他'
+      if (!grouped[c]) grouped[c] = []
+      grouped[c].push(it)
+    }
+
+    let body = ''
+    for (const c of catOrder) {
+      if (!grouped[c] || grouped[c].length === 0) continue
+      body += '<div class="section-title">' + esc(c) + '</div>'
+      for (const it of grouped[c]) {
+        const checkedCls = it.checked ? ' checked' : ''
+        body +=
+          '<div class="shop-item' + checkedCls + '" data-item="' + it.id + '">' +
+          '<span class="shop-check">' + (it.checked ? '✓' : '') + '</span>' +
+          '<div class="shop-info">' +
+          '<div class="shop-name">' + esc(it.name) + '</div>' +
+          (it.note ? '<div class="shop-note">' + esc(it.note) + '</div>' : '') +
+          '</div>' +
+          '<div class="shop-amt">' + (Number(it.amount) % 1 === 0 ? Number(it.amount) : it.amount) + ' ' + esc(it.unit) + '</div>' +
+          (isDraft ? '<button class="btn-danger shop-del" data-del="' + it.id + '">删</button>' : '') +
+          '</div>'
+      }
+    }
+    if (!body) body = '<div class="state"><span class="state-title">清单是空的</span>没有食材需要采购</div>'
+
+    const bottom = isDraft
+      ? '<div class="chef-bar">' +
+        '<div class="chef-bar-info">确认前可删除家里已有的食材</div>' +
+        '<div class="modal-actions">' +
+        '<button class="btn-ghost" id="btn-regenerate">重新生成</button>' +
+        '<button class="btn-primary" id="btn-confirm-list">确认清单</button>' +
+        '</div></div>'
+      : isActive
+        ? '<div class="chef-bar">' +
+          '<div class="chef-bar-info">已购 ' + checkedCount + ' / ' + items.length + ' 项</div>' +
+          '<button class="btn-primary" id="btn-done-shopping">采购完毕</button>' +
+          '</div>'
+        : ''
+
+    setHTML(
+      '<div class="page">' +
+      '<div class="page-title">采购清单</div>' +
+      '<div class="page-sub">' + (isDraft ? '按 ' + (cur.servings || 3) + ' 人份生成 · 可调整' : '按 ' + (cur.servings || 3) + ' 人份 · 逐项勾选') + '</div>' +
+      body + bottom +
+      '</div>' +
+      tabbarHTML('chef')
+    )
+
+    // 勾选/取消勾选（采购态）
+    document.querySelectorAll('.shop-item').forEach((el) => {
+      el.addEventListener('click', async (e) => {
+        if (e.target.closest('.shop-del')) return
+        if (!isActive) return
+        if (el._busy) return
+        const id = parseInt(el.getAttribute('data-item'), 10)
+        const it = items.find((x) => x.id === id)
+        if (!it) return
+        el._busy = true
+        const res = await data.updateShoppingItem(id, { checked: !it.checked })
+        el._busy = false
+        if (res.error) { toast('操作失败'); return }
+        // 就地更新这一行 + 底部计数，不整页重绘，滚动位置保持不变
+        it.checked = !it.checked
+        el.classList.toggle('checked', it.checked)
+        const box = el.querySelector('.shop-check')
+        if (box) box.textContent = it.checked ? '✓' : ''
+        checkedCount = items.filter((x) => x.checked).length
+        const info = document.querySelector('.chef-bar-info')
+        if (info) info.textContent = '已购 ' + checkedCount + ' / ' + items.length + ' 项'
+        markDirty()
+      })
+    })
+
+    // 删除食材（编辑态）——结构会变，重绘但把滚动位置还原
+    document.querySelectorAll('.shop-del').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation()
+        if (btn._busy) return
+        btn._busy = true
+        const id = parseInt(btn.getAttribute('data-del'), 10)
+        const y = window.scrollY || document.documentElement.scrollTop || 0
+        const res = await data.deleteShoppingItem(id)
+        if (res.error) { btn._busy = false; toast('删除失败'); return }
+        markDirty()
+        await renderShopping()
+        window.scrollTo(0, y)
+      })
+    })
+
+    const regenBtn = document.getElementById('btn-regenerate')
+    if (regenBtn) regenBtn.addEventListener('click', () => askServings(true))
+
+    const confirmBtn = document.getElementById('btn-confirm-list')
+    if (confirmBtn) {
+      confirmBtn.addEventListener('click', async () => {
+        const res = await data.updateShoppingList(cur.id, { status: 'active' })
+        if (res.error) { toast('确认失败'); return }
+        markDirty()
+        toast('清单已确认，开始采购吧')
+        renderShopping()
+      })
+    }
+
+    const doneBtn = document.getElementById('btn-done-shopping')
+    if (doneBtn) {
+      doneBtn.addEventListener('click', async () => {
+        const res = await data.updateShoppingList(cur.id, { status: 'done' })
+        if (res.error) { toast('操作失败'); return }
+        markDirty()
+        toast('本餐采购完成 🎉')
+        navigate('chef-dishes')
+        route()
+      })
+    }
+
+    // 生成清单：询问人数 → 调 RPC
+    async function askServings(force) {
+      showModal(
+        '<div class="modal-title">' + (force ? '重新生成采购清单' : '生成采购清单') + '</div>' +
+        '<label class="form-label">实际吃饭人数</label>' +
+        '<input id="gen-servings" class="form-input" type="number" min="1" max="30" value="' + (cur ? cur.servings : 3) + '" placeholder="例如 6">' +
+        '<div style="font-size:12px;color:#8A7A6E;margin:8px 0;">食材克重 = 做法里的基准克重 × 人数 ÷ 基准份量，重复菜自动累加。</div>' +
+        '<div class="modal-actions">' +
+        '<button class="btn-ghost" id="modal-cancel">取消</button>' +
+        '<button class="btn-primary" id="modal-gen-ok">生成</button>' +
+        '</div>'
+      )
+      document.getElementById('modal-cancel').addEventListener('click', closeModal)
+      document.getElementById('modal-gen-ok').addEventListener('click', async () => {
+        const n = parseInt(document.getElementById('gen-servings').value, 10) || 0
+        if (n < 1) { toast('请输入人数'); return }
+        const btn = document.getElementById('modal-gen-ok')
+        btn.disabled = true
+        btn.textContent = '生成中…'
+        const res = await data.generateShoppingList(n)
+        if (res.error) {
+          btn.disabled = false
+          btn.textContent = '生成'
+          toast(res.error.message || '生成失败（确认每道菜都填了食材）')
+          return
+        }
+        closeModal()
+        markDirty()
+        toast('清单已生成')
+        navigate('shopping?id=' + res.data)
+        route()
+      })
+    }
+
+    // 历史清单（简单列出 done 的清单）
+    function showHistory() {
+      const done = lists.filter((l) => l.status === 'done')
+      if (!done.length) { toast('还没有历史清单'); return }
+      const html = done.map((l) => {
+        const its = itemsByList[l.id] || []
+        const bought = its.filter((x) => x.checked).length
+        return '<div class="history-row"><span>' + esc(l.servings) + ' 人份 · ' + bought + '/' + its.length + ' 项已购</span>' +
+          '<span class="history-time">' + esc(String(l.updated_at || l.created_at || '').slice(0, 10)) + '</span></div>'
+      }).join('')
+      showModal(
+        '<div class="modal-title">历史采购清单</div>' +
+        '<div class="history-list">' + html + '</div>' +
+        '<div class="modal-actions"><button class="btn-primary" id="modal-history-close">关闭</button></div>'
+      )
+      document.getElementById('modal-history-close').addEventListener('click', closeModal)
+    }
   }
 
   /* ================= 视图：年夜饭 ================= */
