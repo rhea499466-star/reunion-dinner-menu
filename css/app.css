@@ -834,3 +834,227 @@ button {
   margin-top: 10px;
 }
 .crop-row button { flex: 1; }
+
+/* ---------- 做法（食谱）编辑 ---------- */
+.recipe-block {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed #E0D2BC;
+}
+.recipe-block-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #B3271F;
+  margin-bottom: 8px;
+}
+.form-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.form-inline .form-input { flex: 0 0 80px; }
+.form-inline-label { font-size: 12px; color: #8A7A6E; }
+.recipe-ing-list { margin-bottom: 6px; }
+.ing-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.ing-cat {
+  flex: 0 0 58px;
+  height: 38px;
+  border: 1px solid #E0D2BC;
+  border-radius: 8px;
+  background: #FFFFFF;
+  font-size: 14px;
+  color: #3A2A22;
+}
+.ing-name { flex: 1; min-width: 0; }
+.ing-amount { flex: 0 0 66px; }
+.ing-unit { flex: 0 0 56px; }
+.ing-row .form-input,
+.ing-row input {
+  height: 38px;
+  border: 1px solid #E0D2BC;
+  border-radius: 8px;
+  background: #FFFFFF;
+  font-size: 14px;
+  color: #3A2A22;
+  padding: 0 10px;
+}
+.ing-del { flex: 0 0 40px; }
+
+/* 做法弹窗 */
+.recipe-modal-steps {
+  font-size: 14px;
+  line-height: 1.7;
+  color: #3A2A22;
+  white-space: pre-wrap;
+  background: #FDF9F1;
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.recipe-modal-sub {
+  font-size: 13px;
+  font-weight: 600;
+  color: #8A7A6E;
+  margin-bottom: 6px;
+}
+.recipe-ing-list-modal { margin-bottom: 8px; }
+.recipe-ing-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px dashed #EFE6D6;
+  font-size: 14px;
+}
+.recipe-ing-cat {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #B3271F;
+  border: 1px solid #D9B25C;
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.recipe-ing-name { flex: 1; color: #3A2A22; }
+.recipe-ing-amt { color: #8A7A6E; }
+
+/* 点单汇总「查看做法」按钮 */
+.pick-recipe {
+  flex-shrink: 0;
+  align-self: center;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+/* ---------- 采购清单 ---------- */
+.shop-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #FFFFFF;
+  border: 1px solid #E8DCC6;
+  border-radius: 12px;
+  padding: 13px 14px;
+  margin-bottom: 10px;
+  cursor: pointer;
+}
+.shop-item.checked { opacity: 0.55; }
+.shop-item.checked .shop-name { text-decoration: line-through; color: #A89888; }
+.shop-check {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border: 2px solid #C8402A;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #FBF6EC;
+  font-size: 14px;
+  font-weight: 700;
+  background: transparent;
+}
+.shop-item.checked .shop-check { background: #B3271F; }
+.shop-info { flex: 1; min-width: 0; }
+.shop-name { font-size: 15px; color: #3A2A22; }
+.shop-note { font-size: 12px; color: #8A7A6E; margin-top: 2px; }
+.shop-amt {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: #B3271F;
+  font-weight: 600;
+}
+.shop-del { flex: 0 0 auto; }
+
+/* 历史清单 */
+.history-list { margin-bottom: 8px; }
+.history-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px dashed #EFE6D6;
+  font-size: 14px;
+  color: #3A2A22;
+}
+.history-time { color: #8A7A6E; font-size: 12px; }
+
+/* ---------- 做法独立编辑页 ---------- */
+.recipe-hint {
+  margin: 12px 0 4px;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: #B3271F;
+  background: #FDF3E4;
+  border: 1px dashed #D9B25C;
+  border-radius: 10px;
+}
+.recipe-extract-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.recipe-extract-tip {
+  font-size: 11px;
+  color: #8A7A6E;
+  flex: 1;
+  min-width: 140px;
+}
+.recipe-ing-count { font-size: 11px; color: #B3271F; font-weight: 500; }
+.ing-empty {
+  font-size: 12px;
+  color: #A89888;
+  padding: 12px;
+  text-align: center;
+  border: 1px dashed #E0D2BC;
+  border-radius: 10px;
+  margin-bottom: 6px;
+}
+.dishmgr-actions .btn-text { color: #B3271F; }
+
+/* ---------- 查看做法弹窗：固定高度 + 内容区滚动 + 按钮固定底部 ---------- */
+.modal-card--recipe {
+  max-height: min(76vh, 620px);
+  display: flex;
+  flex-direction: column;
+  padding: 20px 18px 16px;
+  text-align: left;
+}
+.modal-card--recipe #modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.modal-card--recipe .modal-title {
+  flex: 0 0 auto;
+  text-align: center;
+  margin-bottom: 12px;
+}
+.modal-card--recipe .recipe-scroll {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  background: #FDF9F1;
+  border: 1px solid #F0E4CE;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #3A2A22;
+  white-space: pre-wrap;
+  text-align: left;
+  word-break: break-word;
+}
+.modal-card--recipe .modal-actions {
+  flex: 0 0 auto;
+  margin-top: 14px;
+}
