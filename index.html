@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>年夜饭菜单</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23B3271F'/><text x='50' y='68' font-size='52' text-anchor='middle' fill='%23FBF6EC'>团</text></svg>">
+  <link rel="stylesheet" href="css/app.css?v=11">
+</head>
+<body>
+  <div id="app"></div>
+
+  <!-- 全局 toast -->
+  <div id="toast" class="toast hidden"></div>
+  <!-- 全局 modal -->
+  <div id="modal-mask" class="modal-mask hidden">
+    <div class="modal-card">
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="vendor/workbuddy-cloud-sdk.global.js?v=11"></script>
+  <script src="js/public-config.js?v=11"></script>
+  <script src="js/cloud.js?v=11"></script>
+  <script src="js/data.js?v=11"></script>
+  <script src="js/viewmodel.js?v=11"></script>
+  <script src="js/storage.js?v=11"></script>
+  <script src="js/cropper.js?v=11"></script>
+  <script src="js/auth.js?v=11"></script>
+  <script src="js/poster.js?v=11"></script>
+  <script src="js/app.js?v=11"></script>
+
+  <!--
+    存储上传 CORS 兜底（内联，避免被旧版 cloud.js 缓存拖累）：
+    SDK 会带 x-client-info / x-upsert 头，托管端点 CORS 白名单不含它们，
+    导致图片上传/签名/删除报 "Failed to fetch"。这里在运行时再次确保剥离。
+    幂等：即使 cloud.js 已修复过，也不会重复包装。
+  -->
+  <script>
+    (function () {
+      function patch() {
+        try {
+          var cloud = window.NYCloud
+          var fa = cloud && cloud.storage && cloud.storage.fileApi
+          if (!fa) return
+          if (fa.headers) {
+            delete fa.headers['x-client-info']
+            delete fa.headers['X-Client-Info']
+          }
+          if (typeof fa.fetch === 'function' && !fa.__nyFetchPatched) {
+            var raw = fa.fetch
+            fa.fetch = function (url, init) {
+              if (init && init.headers && typeof init.headers === 'object' &&
+                  !Array.isArray(init.headers) &&
+                  !(typeof Headers !== 'undefined' && init.headers instanceof Headers)) {
+                for (var k in init.headers) {
+                  if (Object.prototype.hasOwnProperty.call(init.headers, k)) {
+                    var low = k.toLowerCase()
+                    if (low === 'x-client-info' || low === 'x-upsert') delete init.headers[k]
+                  }
+                }
+              }
+              return raw.call(this, url, init)
+            }
+            fa.__nyFetchPatched = true
+          }
+        } catch (e) { /* 忽略：不阻断启动 */ }
+      }
+      // 脚本按顺序执行，此刻 NYCloud 已就绪；再兜一次 DOMContentLoaded 后
+      patch()
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', patch)
+      }
+    })()
+  </script>
+</body>
+</html>
