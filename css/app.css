@@ -1094,8 +1094,10 @@ button {
   padding: 10px 14px;
   white-space: normal;
 }
-.elder-mode .dish-footer { gap: 8px; flex-wrap: wrap; }
-.elder-mode .dish-orderers { min-width: 100%; padding-right: 0; }
+.elder-mode .dish-footer { gap: 8px; flex-wrap: wrap; justify-content: flex-start; }
+.elder-mode .dish-orderers { order: 0; flex: 1 1 100%; padding-right: 0; }
+.elder-mode .dish-speak { order: 1; }
+.elder-mode .dish-toggle { order: 2; }
 .elder-mode .tabbar-item { font-size: 24px; padding-top: 12px; }
 .elder-mode .tabbar-icon { font-size: 32px; }
 .elder-mode .elder-mode-toggle {
