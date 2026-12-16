@@ -19,6 +19,8 @@
     route: '',
     chefChecked: {}, // 主厨后台勾选状态（跨刷新保留）
     pollTimer: null,
+    elderMode: false,
+    speakingDishId: null,
   }
 
   // 快照缓存有效期：这段时间内切 tab 直接用内存数据，不再打网络
@@ -414,6 +416,47 @@
     btn.textContent = item.orderedByMe ? '已点 ✓' : '我想吃这道'
   }
 
+  function stopDishSpeech() {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+    state.speakingDishId = null
+    document.querySelectorAll('.dish-speak').forEach((el) => {
+      el.classList.remove('speaking')
+      el.setAttribute('aria-label', '朗读菜品')
+    })
+  }
+
+  function speakDish(button) {
+    if (!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) {
+      toast('当前浏览器暂不支持语音朗读')
+      return
+    }
+    const dishId = button.getAttribute('data-dish-id')
+    if (state.speakingDishId === dishId) {
+      stopDishSpeech()
+      return
+    }
+    stopDishSpeech()
+    const category = button.getAttribute('data-category') || ''
+    const name = button.getAttribute('data-name') || ''
+    const description = button.getAttribute('data-description') || ''
+    const text = [category, name, description].filter(Boolean).join('。')
+    if (!text) return
+    const utterance = new SpeechSynthesisUtterance(text)
+    utterance.lang = 'zh-CN'
+    utterance.rate = 0.9
+    utterance.onend = () => {
+      if (state.speakingDishId === dishId) stopDishSpeech()
+    }
+    utterance.onerror = () => {
+      if (state.speakingDishId === dishId) stopDishSpeech()
+      toast('语音播放失败，请重试')
+    }
+    state.speakingDishId = dishId
+    button.classList.add('speaking')
+    button.setAttribute('aria-label', '停止朗读')
+    window.speechSynthesis.speak(utterance)
+  }
+
   async function renderMenu() {
     showLoadingIfCold('menu')
     updateTabBadge()
@@ -463,7 +506,11 @@
             '<div class="dish-body">' +
             '<div class="dish-name">' + esc(d.name) + '</div>' +
             (d.description ? '<div class="dish-desc">' + esc(d.description) + '</div>' : '') +
-            '<div class="dish-footer">' + orderers + btn + '</div>' +
+            '<div class="dish-footer">' +
+            '<button type="button" class="dish-speak" data-dish-id="' + esc(d.id) +
+            '" data-category="' + esc(g.categoryName) + '" data-name="' + esc(d.name) +
+            '" data-description="' + esc(d.description || '') + '" aria-label="朗读菜品" title="朗读菜品">🔊</button>' +
+            orderers + btn + '</div>' +
             '</div></div>'
         }
       }
@@ -485,9 +532,27 @@
       '</div>' +
       main +
       '</div>' +
-      tabbarHTML('menu')
+      tabbarHTML('menu') +
+      '<button type="button" class="elder-mode-toggle' + (state.elderMode ? ' active' : '') +
+      '" aria-pressed="' + (state.elderMode ? 'true' : 'false') + '">长辈模式</button>'
     )
     updateTabBadge()
+
+    const elderToggle = document.querySelector('.elder-mode-toggle')
+    if (elderToggle) {
+      document.getElementById('app').classList.toggle('elder-mode', state.elderMode)
+      elderToggle.addEventListener('click', () => {
+        state.elderMode = !state.elderMode
+        document.getElementById('app').classList.toggle('elder-mode', state.elderMode)
+        elderToggle.classList.toggle('active', state.elderMode)
+        elderToggle.setAttribute('aria-pressed', state.elderMode ? 'true' : 'false')
+        if (!state.elderMode) stopDishSpeech()
+      })
+    }
+
+    document.querySelectorAll('.dish-speak').forEach((button) => {
+      button.addEventListener('click', () => speakDish(button))
+    })
 
     // 侧栏点击滚动定位 + 选中态
     const sideItems = document.querySelectorAll('.menu-side-item')
