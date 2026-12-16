@@ -103,6 +103,7 @@
     stopPoll()
     const { path, params } = parseHash()
     state.route = path
+    if (path !== 'menu') stopDishSpeech()
 
     // 登录闸门：除登录页外都必须已登录
     if (!state.session && path !== 'login') {
@@ -448,8 +449,10 @@
       if (state.speakingDishId === dishId) stopDishSpeech()
     }
     utterance.onerror = () => {
-      if (state.speakingDishId === dishId) stopDishSpeech()
-      toast('语音播放失败，请重试')
+      if (state.speakingDishId === dishId) {
+        stopDishSpeech()
+        toast('语音播放失败，请重试')
+      }
     }
     state.speakingDishId = dishId
     button.classList.add('speaking')
